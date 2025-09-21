@@ -1,12 +1,12 @@
 data_paths:
-raw_resumes: "data/raw/resumes/"
-raw_jds: "data/raw/job_descriptions/"
-processed: "data/processed/"
+  raw_resumes: "data/raw/resumes/"
+  raw_jds: "data/raw/job_descriptions/"
+  processed: "data/processed/"
 model_paths:
-spacy_model: "en_core_web_sm"
-sbert_model: "all-MiniLM-L6-v2"
-skills_taxonomy: "config/skills_taxonomy.yaml"
+  spacy_model: "en_core_web_sm"
+  sbert_model: "all-MiniLM-L6-v2"
+  skills_taxonomy: "config/skills_taxonomy.yaml"
 scoring_weights:
-keyword: 0.4
-semantic: 0.4
-skills: 0.2
+  keyword: 0.4
+  semantic: 0.4
+  skills: 0.2

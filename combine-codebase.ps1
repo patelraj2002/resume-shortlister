@@ -2,12 +2,12 @@
 # Excludes node_modules, .next, and other common build/cache directories
 
 $outputFile = "combined-codebase.txt"
-$excludedDirs = @("node_modules", ".next", ".git", "dist", "build", ".cache", "coverage")
+$excludedDirs = @("node_modules", "venv", ".next", ".git", "dist", "build", ".cache", "coverage")
 $excludedFiles = @("package-lock.json", "*.log", "*.lock", "*.min.js", "*.min.css")
 
 # File extensions to include (add more as needed)
 $codeExtensions = @(
-    "*.ts", "*.tsx", "*.js", "*.jsx", "*.json", "*.css", "*.scss", "*.sass", 
+    "*.ts", "*.tsx", "*.js", "*.jsx", "*.json", "*.css", "*.scss", "*.sass", "*.py"
     "*.html", "*.md", "*.yml", "*.yaml", "*.toml", "*.config.*", "*.mjs", "*.cjs"
 )
 

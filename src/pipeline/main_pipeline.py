@@ -45,7 +45,12 @@ class ResumeScreeningPipeline:
         """Loads the YAML configuration file."""
         try:
             with open(path, 'r') as f:
-                return yaml.safe_load(f)
+                config = yaml.safe_load(f)
+                # Add this check to prevent NoneType errors
+                if config is None:
+                    logging.error(f"Configuration file at {path} is empty or malformed.")
+                    raise ValueError(f"Configuration file at {path} could not be parsed.")
+                return config
         except FileNotFoundError:
             logging.error(f"Configuration file not found at: {path}")
             raise

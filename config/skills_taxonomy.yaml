@@ -1,6 +1,4 @@
 # A taxonomy of skills to extract. This can be expanded for different roles.
-# The keys are categories (for potential future use) and values are skill phrases.
-# The NLP processor will search for these exact phrases (case-insensitive).
 
 programming_languages:
   - python

@@ -1,16 +1,7 @@
-#Document Processing
-unstructured==0.11.2
-python-magic-bin==0.4.14
-##NLP & Text Processing
-spacy==3.7.2
-scikit-learn==1.3.2
-#--- UPDATED Libraries to Fix the ImportError ---
-#This section has newer versions that are compatible with each other.
-sentence-transformers==2.7.0
-transformers==4.41.2
-huggingface-hub==0.23.4
-#Configuration Management
-PyYAML==6.0.1
-python-dotenv==1.0.0
-#Pre-commit hooks for code quality
-pre-commit==3.5.0
+# requirements.txt
+
+spacy
+sentence-transformers
+scikit-learn
+unstructured[pdf,docx]
+pyyaml

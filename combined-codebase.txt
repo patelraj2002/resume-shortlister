@@ -1,0 +1,858 @@
+COMBINED CODEBASE - 09/22/2025 02:28:44
+
+
+// FILE: run_pipeline.py
+
+import json
+import os
+from src.pipeline.main_pipeline import ResumeScreeningPipeline
+
+# Define the main configuration file path
+CONFIG_PATH = "config/config.yaml"
+
+def main():
+    """
+    The main entry point for the resume screening application.
+    """
+    print("--- Starting AI Resume Screening System ---")
+    
+    # Instantiate and run the pipeline
+    pipeline = ResumeScreeningPipeline(config_path=CONFIG_PATH)
+    
+    # Get paths from the config for consistency
+    jd_dir = pipeline.config['data_paths']['raw_jds']
+    resumes_dir = pipeline.config['data_paths']['raw_resumes']
+
+    jd_filename = None
+    for file in os.listdir(jd_dir):
+        if file.endswith(('.txt', '.pdf', '.docx')):
+            jd_filename = os.path.join(jd_dir, file)
+            break
+            
+    if not jd_filename:
+        print(f"ERROR: No job description file found in '{jd_dir}'. Please add one.")
+        return
+        
+    print(f"\nUsing Job Description: {jd_filename}")
+    print(f"Scanning Resumes in: {resumes_dir}\n")
+
+    ranked_resumes = pipeline.run(jd_path=jd_filename, resumes_dir=resumes_dir)
+    
+    print("\n========== FINAL RANKING ==========")
+    if not ranked_resumes:
+        print("No results to display.")
+    else:
+        for result in ranked_resumes:
+            filename = result['resume_filename']
+            score = result['score']['overall_match_score']
+            print(f"{filename} -> {score}% match")
+            
+
+    print("\n--- System Finished ---")
+
+if __name__ == '__main__':
+    main()
+
+// END OF FILE: run_pipeline.py
+
+// FILE: config\config.yaml
+
+data_paths:
+  raw_resumes: "data/raw/resumes/"
+  raw_jds: "data/raw/job_descriptions/"
+  processed: "data/processed/"
+model_paths:
+  spacy_model: "en_core_web_sm"
+  sbert_model: "all-MiniLM-L6-v2"
+  skills_taxonomy: "config/skills_taxonomy.yaml"
+scoring_weights:
+  keyword: 0.4
+  semantic: 0.4
+  skills: 0.2
+
+// END OF FILE: config\config.yaml
+
+// FILE: config\skills_taxonomy.yaml
+
+# A taxonomy of skills to extract. This can be expanded for different roles.
+# The keys are categories (for potential future use) and values are skill phrases.
+# The NLP processor will search for these exact phrases (case-insensitive).
+
+programming_languages:
+  - python
+  - java
+  - c++
+  - javascript
+  - typescript
+  - go
+  - ruby
+  - sql
+
+cloud_devops:
+  - aws
+  - azure
+  - gcp
+  - google cloud platform
+  - docker
+  - kubernetes
+  - terraform
+  - ansible
+  - ci/cd
+
+ml_data_science:
+  - pytorch
+  - tensorflow
+  - scikit-learn
+  - pandas
+  - numpy
+  - matplotlib
+  - seaborn
+  - spark
+  - hadoop
+  - machine learning
+  - deep learning
+  - nlp
+  - natural language processing
+  - computer vision
+
+databases:
+  - postgresql
+  - mysql
+  - mongodb
+  - redis
+  - cassandra
+  - elasticsearch
+
+// END OF FILE: config\skills_taxonomy.yaml
+
+// FILE: src\__init__.py
+
+// (Empty file)
+
+// END OF FILE: src\__init__.py
+
+// FILE: src\components\document_parser.py
+
+import os
+from typing import List, Dict, Union
+from unstructured.partition.auto import partition
+import logging
+
+# Configure basic logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+class DocumentParser:
+    """
+    A robust parser for extracting clean text and structured content from
+    various document types (PDF, DOCX) using the 'unstructured' library.
+    
+    This class is designed to handle inconsistent resume formats and layouts
+    by leveraging layout-aware parsing.
+    """
+
+    def __init__(self, allowed_extensions: List[str] = None):
+        """
+        Initializes the DocumentParser.
+        
+        Args:
+            allowed_extensions (List[str], optional): A list of allowed file
+            extensions (e.g., ['.pdf', '.docx']). Defaults to both.
+        """
+        if allowed_extensions is None:
+            self.allowed_extensions = ['.pdf', '.docx']
+        else:
+            self.allowed_extensions = allowed_extensions
+        logging.info("DocumentParser initialized.")
+
+    def _is_allowed_file(self, filename: str) -> bool:
+        """Checks if the file has an allowed extension."""
+        return any(filename.lower().endswith(ext) for ext in self.allowed_extensions)
+
+    def extract_text_from_file(self, file_path: str) -> str:
+        """
+        Extracts raw text from a single document file.
+        
+        Args:
+            file_path (str): The full path to the document file.
+            
+        Returns:
+            str: The extracted plain text from the document. Returns an empty
+                 string if parsing fails or the file type is not allowed.
+        """
+        if not os.path.exists(file_path):
+            logging.error(f"File not found: {file_path}")
+            return ""
+            
+        if not self._is_allowed_file(os.path.basename(file_path)):
+            logging.warning(f"File type not allowed for {file_path}. Skipping.")
+            return ""
+
+        try:
+            logging.info(f"Parsing document: {file_path}")
+            # The partition function from 'unstructured' automatically detects
+            # file type and extracts elements like titles, text, lists, etc.
+            elements = partition(filename=file_path)
+            return "\n".join([str(el) for el in elements])
+        except Exception as e:
+            logging.error(f"Failed to parse document {file_path}. Error: {e}")
+            # In a production system, we could add a fallback parser here.
+            return ""
+
+    def process_directory(self, directory_path: str) -> Dict[str, str]:
+        """
+        Processes all allowed documents in a given directory.
+        
+        Args:
+            directory_path (str): The path to the directory containing resumes.
+            
+        Returns:
+            Dict[str, str]: A dictionary where keys are filenames and values
+                            are the extracted text content.
+        """
+        if not os.path.isdir(directory_path):
+            logging.error(f"Directory not found: {directory_path}")
+            return {}
+
+        extracted_data = {}
+        for filename in os.listdir(directory_path):
+            if self._is_allowed_file(filename):
+                file_path = os.path.join(directory_path, filename)
+                extracted_text = self.extract_text_from_file(file_path)
+                if extracted_text:
+                    extracted_data[filename] = extracted_text
+        
+        logging.info(f"Successfully processed {len(extracted_data)} documents from {directory_path}.")
+        return extracted_data
+
+# Example of how to use this class (for testing purposes)
+if __name__ == '__main__':
+    
+    resume_dir = "../../data/raw/resumes/" 
+    
+    if not os.path.exists(resume_dir):
+        os.makedirs(resume_dir)
+    with open(os.path.join(resume_dir, "test_resume.txt"), "w") as f:
+        f.write("This is a test resume.")
+    
+    parser = DocumentParser(allowed_extensions=['.txt', '.pdf', '.docx'])
+    resume_texts = parser.process_directory(resume_dir)
+    
+    if resume_texts:
+        # Print the content of the first processed resume
+        first_resume_filename = list(resume_texts.keys())[0]
+        print(f"--- Extracted text from: {first_resume_filename} ---")
+        print(resume_texts[first_resume_filename][:500] + "...") # Print first 500 chars
+
+// END OF FILE: src\components\document_parser.py
+
+// FILE: src\components\feature_extractor.py
+
+import numpy as np
+import logging
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sentence_transformers import SentenceTransformer
+from typing import List, Dict, Any
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+class FeatureExtractor:
+    """
+    Handles the conversion of processed text into numerical features (vectors)
+    suitable for similarity comparison. It employs a hybrid approach:
+    1. TF-IDF for keyword-based relevance (Sparse Vectors).
+    2. Sentence-BERT for semantic meaning (Dense Vectors).
+    """
+
+    def __init__(self, sbert_model_name: str = 'all-MiniLM-L6-v2'):
+        """
+        Initializes the FeatureExtractor and its underlying models.
+
+        Args:
+            sbert_model_name (str): The name of the SentenceTransformer model to use.
+                                    'all-MiniLM-L6-v2' is a good, lightweight default.
+        """
+        self.tfidf_vectorizer = TfidfVectorizer(
+            stop_words='english',
+            ngram_range=(1, 2),  # Capture single words and two-word phrases (e.g., "machine learning")
+            max_df=0.85,         # Ignore terms that are too common (present in >85% of docs)
+            min_df=2             # Ignore terms that are too rare (present in <2 docs)
+        )
+        
+        # Initialize the SentenceTransformer model
+        try:
+            self.sbert_model = SentenceTransformer(sbert_model_name)
+            logging.info(f"SentenceTransformer model '{sbert_model_name}' loaded successfully.")
+        except Exception as e:
+            logging.error(f"Failed to load SentenceTransformer model '{sbert_model_name}'. Ensure you have an internet connection for the first download. Error: {e}")
+            raise
+
+    def fit_tfidf(self, corpus: List[str]):
+        """
+        Fits the TF-IDF vectorizer on a complete corpus of documents.
+        This step is crucial and must be done before transforming individual documents.
+        It builds the vocabulary and calculates IDF weights based on all available text
+        (all resumes + the job description).
+
+        Args:
+            corpus (List[str]): A list containing all document texts.
+        """
+        logging.info("Fitting TF-IDF vectorizer on the entire text corpus...")
+        self.tfidf_vectorizer.fit(corpus)
+        logging.info("TF-IDF vectorizer fitted. Vocabulary size: {}".format(len(self.tfidf_vectorizer.vocabulary_)))
+
+    def extract_features(self, text: str) -> Dict[str, Any]:
+        """
+        Generates a complete feature set for a single document's text.
+        This method should be called *after* 'fit_tfidf' has been run.
+
+        Args:
+            text (str): The processed text of a single resume or job description.
+
+        Returns:
+            Dict[str, Any]: A dictionary containing the sparse TF-IDF vector
+                            and the dense semantic (SBERT) vector for the text.
+        
+        Raises:
+            RuntimeError: If the TF-IDF vectorizer has not been fitted yet.
+        """
+        if not hasattr(self.tfidf_vectorizer, 'vocabulary_') or not self.tfidf_vectorizer.vocabulary_:
+            logging.error("TF-IDF vectorizer has not been fitted. Please call 'fit_tfidf' on the corpus before extracting features.")
+            raise RuntimeError("TF-IDF vectorizer is not fitted.")
+
+        # 1. Generate the sparse TF-IDF vector using the pre-fitted vectorizer.
+        # The output is a SciPy sparse matrix.
+        tfidf_vector = self.tfidf_vectorizer.transform([text])
+        
+        # 2. Generate the dense Sentence-BERT vector (embedding).
+        # This converts the text into a fixed-size, meaningful numerical array.
+        sbert_embedding = self.sbert_model.encode(text, convert_to_numpy=True)
+
+        features = {
+            "tfidf_vector": tfidf_vector,
+            "sbert_embedding": sbert_embedding
+        }
+        
+        return features
+
+# This special block runs only when you execute the script directly
+# (e.g., `python src/components/feature_extractor.py`).
+# It serves as a built-in test and demonstration of the class's functionality.
+if __name__ == '__main__':
+    
+    # --- 1. Define Sample Data ---
+    # This simulates having one job description and two resumes.
+    job_description_text = """
+    Seeking a Senior Python Developer with experience in REST APIs, Docker, and AWS.
+    The ideal candidate will lead our backend team to build scalable microservices.
+    Experience with machine learning is a plus.
+    """
+    resume_1_text = """
+    John Doe | Senior Software Engineer
+    I am a seasoned Python Developer specializing in backend systems and cloud infrastructure.
+    I have extensive experience with AWS, Docker, and building REST APIs.
+    In my last role, I built a machine learning pipeline.
+    """
+    resume_2_text = """
+    Jane Smith | Web Developer
+    Experienced in JavaScript and front-end frameworks like React. I am passionate
+    about building beautiful user interfaces. Looking for a new challenge.
+    """
+    
+    # The corpus MUST contain all documents to ensure a consistent vocabulary for TF-IDF.
+    corpus = [job_description_text, resume_1_text, resume_2_text]
+
+    # --- 2. Demonstrate the Class Workflow ---
+    print("--- Initializing Feature Extractor ---")
+    feature_extractor = FeatureExtractor()
+
+    # The critical 'fit' step. This learns the vocabulary from all documents.
+    feature_extractor.fit_tfidf(corpus)
+
+    print("\n--- Extracting Features for Job Description ---")
+    jd_features = feature_extractor.extract_features(job_description_text)
+    
+    print("\n--- Extracting Features for Resume 1 ---")
+    resume_1_features = feature_extractor.extract_features(resume_1_text)
+    
+    print("\n--- Extracting Features for Resume 2 ---")
+    resume_2_features = feature_extractor.extract_features(resume_2_text)
+
+    # --- 3. Inspect the Generated Features ---
+    print("\n\n--- Feature Inspection ---")
+    
+    # Inspect the features for the Job Description
+    print("\n[Job Description Features]")
+    print(f"  - TF-IDF Vector Shape: {jd_features['tfidf_vector'].shape}")
+    print(f"  - SBERT Embedding Shape: {jd_features['sbert_embedding'].shape}")
+    print(f"  - SBERT Embedding (first 5 values): {jd_features['sbert_embedding'][:5]}")
+    
+    # Inspect the features for the first (relevant) Resume
+    print("\n[Resume 1 (Relevant) Features]")
+    print(f"  - TF-IDF Vector Shape: {resume_1_features['tfidf_vector'].shape}")
+    
+    # Inspect the features for the second (less relevant) Resume
+    print("\n[Resume 2 (Less Relevant) Features]")
+    print(f"  - TF-IDF Vector Shape: {resume_2_features['tfidf_vector'].shape}")
+
+    print("\n\nDemonstration complete. The features are now ready for similarity calculation.")
+
+// END OF FILE: src\components\feature_extractor.py
+
+// FILE: src\components\nlp_processor.py
+
+import spacy
+import yaml
+import re
+import logging
+import json
+from spacy.matcher import PhraseMatcher
+from typing import Dict, Any, List
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+# More robust regex patterns for contact info
+EMAIL_REGEX = r"[\w\.-]+@[\w\.-]+\.\w+"
+PHONE_REGEX = r"\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}" # Handles formats like (123) 456-7890, 123-456-7890 etc.
+
+class NLPProcessor:
+    """
+    Processes raw text from resumes to extract structured information such as
+    contact details, skills, and other named entities.
+    """
+
+    def __init__(self, spacy_model_name: str, skills_taxonomy_path: str):
+        """
+        Initializes the NLPProcessor.
+
+        Args:
+            spacy_model_name (str): The name of the spaCy model to load.
+            skills_taxonomy_path (str): Path to the YAML file containing the skills taxonomy.
+        """
+        try:
+            self.nlp = spacy.load(spacy_model_name)
+            logging.info(f"spaCy model '{spacy_model_name}' loaded successfully.")
+        except IOError:
+            logging.error(f"spaCy model '{spacy_model_name}' not found. Please run 'python -m spacy download {spacy_model_name}'")
+            raise
+
+        self.skills_taxonomy = self._load_skills_taxonomy(skills_taxonomy_path)
+        self.skill_matcher = self._setup_skill_matcher()
+
+    def _load_skills_taxonomy(self, path: str) -> List[str]:
+        """Loads skills from the given YAML file."""
+        try:
+            with open(path, 'r') as f:
+                taxonomy = yaml.safe_load(f)
+                # Flatten the skills from all categories into a single list
+                all_skills = [skill for category in taxonomy.values() for skill in category]
+                logging.info(f"Loaded {len(all_skills)} skills from taxonomy.")
+                return all_skills
+        except FileNotFoundError:
+            logging.error(f"Skills taxonomy file not found at: {path}")
+            return []
+
+    def _setup_skill_matcher(self) -> PhraseMatcher:
+        """Initializes the spaCy PhraseMatcher with the skills taxonomy."""
+        matcher = PhraseMatcher(self.nlp.vocab, attr="LOWER")
+        # Create spaCy doc objects for each skill for efficient matching
+        skill_patterns = [self.nlp.make_doc(skill) for skill in self.skills_taxonomy]
+        matcher.add("SKILL", skill_patterns)
+        return matcher
+
+    def _extract_name(self, doc: spacy.tokens.Doc) -> str:
+        """Extracts a candidate's name using NER."""
+        # Find PERSON entities, often the first one is the candidate's name
+        for ent in doc.ents:
+            if ent.label_ == "PERSON":
+                return ent.text
+        return "Name not found"
+
+    def _extract_contact_info(self, text: str) -> Dict[str, str]:
+        """Extracts email and phone number using regular expressions."""
+        email = re.search(EMAIL_REGEX, text)
+        phone = re.search(PHONE_REGEX, text)
+        return {
+            "email": email.group(0) if email else "Not found",
+            "phone": phone.group(0) if phone else "Not found"
+        }
+
+    def _extract_skills(self, doc: spacy.tokens.Doc) -> List[str]:
+        """Extracts skills using the configured PhraseMatcher."""
+        matches = self.skill_matcher(doc)
+        # Get the matched text, convert to lowercase, and remove duplicates
+        found_skills = {doc[start:end].text.lower() for _, start, end in matches}
+        return sorted(list(found_skills))
+
+    def process_text(self, resume_text: str) -> Dict[str, Any]:
+        """
+        The main method to process resume text and extract all features.
+
+        Args:
+            resume_text (str): The raw text content of a resume.
+
+        Returns:
+            Dict[str, Any]: A dictionary containing the extracted structured data.
+        """
+        if not resume_text:
+            logging.warning("Input text is empty. Skipping processing.")
+            return {}
+            
+        # Process the text with the spaCy pipeline
+        doc = self.nlp(resume_text)
+
+        # Extract features using helper methods
+        contact_info = self._extract_contact_info(resume_text)
+        name = self._extract_name(doc)
+        skills = self._extract_skills(doc)
+
+        # Assemble the final structured output
+        structured_data = {
+            "name": name,
+            "email": contact_info["email"],
+            "phone": contact_info["phone"],
+            "skills": skills,
+            # Placeholders for future enhancements
+            "experience": [], 
+            "education": []
+        }
+        
+        logging.info(f"Successfully processed text for candidate: {name}")
+        return structured_data
+
+# Example of how to use this class for testing
+if __name__ == '__main__':
+    # Define a sample resume text for testing
+    sample_resume = """
+    John Doe
+    (123) 456-7890 | john.doe@email.com | linkedin.com/in/johndoe
+
+    Senior Software Engineer with 8+ years of experience in Python, Java, and cloud technologies.
+    Proficient in AWS and Docker. Proven track record of building scalable systems.
+
+    SKILLS
+    - Programming: Python, JavaScript, SQL
+    - Cloud: AWS, GCP, Kubernetes
+    - Databases: PostgreSQL, MongoDB
+    - ML: Scikit-learn, TensorFlow
+
+    EXPERIENCE
+    Lead Developer, Tech Corp (2018 - Present)
+    - Led a team to develop a microservices architecture using Python and Docker.
+
+    EDUCATION
+    M.S. in Computer Science, State University (2015)
+    """
+
+    # Configuration paths (adjust if your script is in a different location)
+    MODEL_NAME = "en_core_web_sm"
+    SKILLS_PATH = "../../config/skills_taxonomy.yaml"
+
+    # Instantiate and process
+    nlp_processor = NLPProcessor(spacy_model_name=MODEL_NAME, skills_taxonomy_path=SKILLS_PATH)
+    extracted_features = nlp_processor.process_text(sample_resume)
+
+    # Pretty-print the JSON-like output
+    print("\n--- Extracted Features ---")
+    print(json.dumps(extracted_features, indent=2))
+
+// END OF FILE: src\components\nlp_processor.py
+
+// FILE: src\components\scoring_engine.py
+
+import numpy as np
+import logging
+from sklearn.metrics.pairwise import cosine_similarity
+from typing import Dict, Any, List
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+class ScoringEngine:
+
+    def __init__(self, weights: Dict[str, float]):
+        if not np.isclose(sum(weights.values()), 1.0):
+            raise ValueError("The sum of weights must be equal to 1.")
+        
+        self.weights = weights
+        logging.info(f"ScoringEngine initialized with weights: {self.weights}")
+
+    def _calculate_keyword_similarity(self, jd_tfidf: np.ndarray, resume_tfidf: np.ndarray) -> float:
+        """Calculates cosine similarity on TF-IDF vectors."""
+        # cosine_similarity returns a 2D array, so we extract the single value
+        return cosine_similarity(jd_tfidf, resume_tfidf)[0][0]
+
+    def _calculate_semantic_similarity(self, jd_sbert: np.ndarray, resume_sbert: np.ndarray) -> float:
+        """Calculates cosine similarity on SBERT embeddings."""
+        # Reshape SBERT vectors to be 2D arrays for the function
+        return cosine_similarity(jd_sbert.reshape(1, -1), resume_sbert.reshape(1, -1))[0][0]
+
+    def _calculate_skills_similarity(self, jd_skills: List[str], resume_skills: List[str]) -> float:
+        """Calculates Jaccard similarity for skill sets."""
+        if not jd_skills and not resume_skills:
+            return 1.0  # If both lists are empty, they are a perfect match
+        if not jd_skills or not resume_skills:
+            return 0.0  # If one is empty and the other isn't, there is no match
+            
+        set_jd = set(jd_skills)
+        set_resume = set(resume_skills)
+        
+        intersection = len(set_jd.intersection(set_resume))
+        union = len(set_jd.union(set_resume))
+        
+        return intersection / union if union != 0 else 0.0
+
+    def calculate_match_score(
+        self,
+        jd_features: Dict[str, Any],
+        resume_features: Dict[str, Any],
+        jd_skills: List[str],
+        resume_skills: List[str]
+    ) -> Dict[str, Any]:
+        """
+        Computes the overall match score and provides a detailed breakdown.
+
+        Args:
+            jd_features (Dict[str, Any]): Feature dictionary for the job description.
+            resume_features (Dict[str, Any]): Feature dictionary for the resume.
+            jd_skills (List[str]): List of skills extracted from the JD.
+            resume_skills (List[str]): List of skills extracted from the resume.
+
+        Returns:
+            Dict[str, Any]: A dictionary containing the final score and its breakdown.
+        """
+        # --- Calculate individual similarity scores ---
+        keyword_score = self._calculate_keyword_similarity(
+            jd_features['tfidf_vector'], resume_features['tfidf_vector']
+        )
+        semantic_score = self._calculate_semantic_similarity(
+            jd_features['sbert_embedding'], resume_features['sbert_embedding']
+        )
+        skills_score = self._calculate_skills_similarity(jd_skills, resume_skills)
+        
+        # --- Calculate the final weighted score ---
+        final_score = (
+            self.weights['keyword'] * keyword_score +
+            self.weights['semantic'] * semantic_score +
+            self.weights['skills'] * skills_score
+        )
+        
+        # Convert scores to percentage for readability
+        final_score_pct = round(final_score * 100, 2)
+        
+        # --- Assemble the explainable result ---
+        score_breakdown = {
+            "overall_match_score": final_score_pct,
+            "details": {
+                "keyword_match": round(keyword_score * 100, 2),
+                "semantic_match": round(semantic_score * 100, 2),
+                "skills_match": round(skills_score * 100, 2)
+            }
+        }
+        
+        return score_breakdown
+
+
+# This block demonstrates a full end-to-end run for a single resume.
+# It uses the components we've built in previous phases.
+if __name__ == '__main__':
+    # We need to import the other components to run this test
+    from nlp_processor import NLPProcessor
+    from feature_extractor import FeatureExtractor
+    import json
+
+    # --- 1. Setup & Configuration ---
+    # Define scoring weights
+    SCORING_WEIGHTS = {'keyword': 0.4, 'semantic': 0.4, 'skills': 0.2}
+    
+    # Define paths and models (adjust if necessary)
+    MODEL_NAME = "en_core_web_sm"
+    SKILLS_PATH = "../../config/skills_taxonomy.yaml"
+
+    # --- 2. Sample Data ---
+    job_description_text = """
+    We are hiring a Senior Machine Learning Engineer to join our team.
+    The ideal candidate will have strong experience with Python, scikit-learn, and PyTorch.
+    Responsibilities include developing and deploying machine learning models on AWS.
+    Experience with Docker and CI/CD is required.
+    """
+    resume_text = """
+    John Doe | Machine Learning Specialist
+    Email: john.doe@email.com | Phone: 111-222-3333
+
+    A skilled engineer with a background in building robust ML systems.
+    Proficient in Python, PyTorch, and scikit-learn.
+    I have deployed several deep learning models on AWS using Docker containers
+    and have experience setting up CI/CD pipelines.
+    """
+
+    # --- 3. Run Pipeline Components ---
+    # Initialize all components
+    nlp_processor = NLPProcessor(spacy_model_name=MODEL_NAME, skills_taxonomy_path=SKILLS_PATH)
+    feature_extractor = FeatureExtractor()
+    scoring_engine = ScoringEngine(weights=SCORING_WEIGHTS)
+
+    # NLP Processing
+    print("--- Processing JD and Resume with NLP Processor ---")
+    jd_nlp_data = nlp_processor.process_text(job_description_text)
+    resume_nlp_data = nlp_processor.process_text(resume_text)
+    
+    # Feature Extraction
+    print("\n--- Extracting Features with Feature Extractor ---")
+    corpus = [job_description_text, resume_text]
+    feature_extractor.fit_tfidf(corpus) # Fit on both documents
+    jd_features = feature_extractor.extract_features(job_description_text)
+    resume_features = feature_extractor.extract_features(resume_text)
+
+    # --- 4. Calculate Match Score ---
+    print("\n--- Calculating Final Match Score ---")
+    match_result = scoring_engine.calculate_match_score(
+        jd_features=jd_features,
+        resume_features=resume_features,
+        jd_skills=jd_nlp_data['skills'],
+        resume_skills=resume_nlp_data['skills']
+    )
+
+    # --- 5. Display Results ---
+    print("\n\n========== MATCHING RESULT ==========")
+    print(json.dumps(match_result, indent=2))
+    print("===================================")
+
+// END OF FILE: src\components\scoring_engine.py
+
+// FILE: src\components\__init__.py
+
+// (Empty file)
+
+// END OF FILE: src\components\__init__.py
+
+// FILE: src\pipeline\main_pipeline.py
+
+import os
+import yaml
+import logging
+from typing import Dict, Any, List
+
+# Import all the components we have built
+from src.components.document_parser import DocumentParser
+from src.components.nlp_processor import NLPProcessor
+from src.components.feature_extractor import FeatureExtractor
+from src.components.scoring_engine import ScoringEngine
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+class ResumeScreeningPipeline:
+    """
+    Orchestrates the entire resume screening process, from parsing documents to
+    ranking candidates based on their match with a job description.
+    """
+
+    def __init__(self, config_path: str):
+        """
+        Initializes the pipeline by loading configuration and setting up all components.
+
+        Args:
+            config_path (str): Path to the main YAML configuration file.
+        """
+        self.config = self._load_config(config_path)
+        
+        # Initialize all components with parameters from the config file
+        self.doc_parser = DocumentParser()
+        self.nlp_processor = NLPProcessor(
+            spacy_model_name=self.config['model_paths']['spacy_model'],
+            skills_taxonomy_path=self.config['model_paths']['skills_taxonomy']
+        )
+        self.feature_extractor = FeatureExtractor(
+            sbert_model_name=self.config['model_paths']['sbert_model']
+        )
+        self.scoring_engine = ScoringEngine(
+            weights=self.config['scoring_weights']
+        )
+        logging.info("Resume Screening Pipeline initialized successfully.")
+
+    def _load_config(self, path: str) -> Dict[str, Any]:
+        """Loads the YAML configuration file."""
+        try:
+            with open(path, 'r') as f:
+                config = yaml.safe_load(f)
+                # Add this check to prevent NoneType errors
+                if config is None:
+                    logging.error(f"Configuration file at {path} is empty or malformed.")
+                    raise ValueError(f"Configuration file at {path} could not be parsed.")
+                return config
+        except FileNotFoundError:
+            logging.error(f"Configuration file not found at: {path}")
+            raise
+
+    def run(self, jd_path: str, resumes_dir: str) -> List[Dict[str, Any]]:
+        """
+        Executes the full screening pipeline.
+
+        Args:
+            jd_path (str): The file path to the job description.
+            resumes_dir (str): The directory path containing all candidate resumes.
+
+        Returns:
+            A sorted list of dictionaries, where each dictionary contains a
+            resume's filename and its match score details.
+        """
+        # --- 1. Document Parsing ---
+        logging.info("--- Phase 1: Parsing Documents ---")
+        jd_text = self.doc_parser.extract_text_from_file(jd_path)
+        if not jd_text:
+            logging.error("Could not parse the job description. Aborting.")
+            return []
+        
+        resume_texts = self.doc_parser.process_directory(resumes_dir)
+        if not resume_texts:
+            logging.error("No resumes could be parsed from the directory. Aborting.")
+            return []
+
+        # --- 2. NLP Processing ---
+        logging.info("--- Phase 2: Processing Text with NLP ---")
+        jd_nlp_data = self.nlp_processor.process_text(jd_text)
+        
+        resume_nlp_data = {}
+        for filename, text in resume_texts.items():
+            resume_nlp_data[filename] = self.nlp_processor.process_text(text)
+        
+        # --- 3. Feature Extraction ---
+        logging.info("--- Phase 3: Extracting Features ---")
+        corpus = [jd_text] + list(resume_texts.values())
+        self.feature_extractor.fit_tfidf(corpus) # Fit TF-IDF on the entire corpus
+        
+        jd_features = self.feature_extractor.extract_features(jd_text)
+        
+        resume_features = {}
+        for filename, text in resume_texts.items():
+            resume_features[filename] = self.feature_extractor.extract_features(text)
+            
+        # --- 4. Scoring and Ranking ---
+        logging.info("--- Phase 4: Scoring and Ranking Resumes ---")
+        results = []
+        for filename, features in resume_features.items():
+            score_details = self.scoring_engine.calculate_match_score(
+                jd_features=jd_features,
+                resume_features=features,
+                jd_skills=jd_nlp_data['skills'],
+                resume_skills=resume_nlp_data[filename]['skills']
+            )
+            results.append({
+                "resume_filename": filename,
+                "score": score_details
+            })
+        
+        # Sort results by the overall match score in descending order
+        sorted_results = sorted(results, key=lambda x: x['score']['overall_match_score'], reverse=True)
+        
+        logging.info("--- Pipeline execution complete. ---")
+        return sorted_results
+
+// END OF FILE: src\pipeline\main_pipeline.py
+
+// FILE: src\pipeline\__init__.py
+
+// (Empty file)
+
+// END OF FILE: src\pipeline\__init__.py
