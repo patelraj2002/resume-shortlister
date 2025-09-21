@@ -1,0 +1,48 @@
+# A taxonomy of skills to extract. This can be expanded for different roles.
+# The keys are categories (for potential future use) and values are skill phrases.
+# The NLP processor will search for these exact phrases (case-insensitive).
+
+programming_languages:
+  - python
+  - java
+  - c++
+  - javascript
+  - typescript
+  - go
+  - ruby
+  - sql
+
+cloud_devops:
+  - aws
+  - azure
+  - gcp
+  - google cloud platform
+  - docker
+  - kubernetes
+  - terraform
+  - ansible
+  - ci/cd
+
+ml_data_science:
+  - pytorch
+  - tensorflow
+  - scikit-learn
+  - pandas
+  - numpy
+  - matplotlib
+  - seaborn
+  - spark
+  - hadoop
+  - machine learning
+  - deep learning
+  - nlp
+  - natural language processing
+  - computer vision
+
+databases:
+  - postgresql
+  - mysql
+  - mongodb
+  - redis
+  - cassandra
+  - elasticsearch
